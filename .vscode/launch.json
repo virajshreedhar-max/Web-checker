@@ -1,0 +1,58 @@
+{
+    // VS Code "Run and Debug" configurations.
+    // Press F5 and pick one of these.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "0) Web app (Flask UI)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "app.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "1) Generate dataset",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src.dataset",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "2) Train (Random Forest)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src.train",
+            "args": ["--model", "rf"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "2) Train (XGBoost)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src.train",
+            "args": ["--model", "xgb"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "3) Predict (one URL)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src.predict",
+            "args": ["http://paypal.com@evil-login.tk/account"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "3) Predict (interactive)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src.predict",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        }
+    ]
+}

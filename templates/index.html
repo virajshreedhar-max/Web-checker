@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Phishing URL Detector</title>
+<style>
+  :root {
+    --bg: #04060d;
+    --blue: #1e9bff;
+    --blue-soft: #3fb6ff;
+    --red: #ff2d55;
+    --red-soft: #ff5d7a;
+    --text: #e9f2ff;
+    --muted: #7d8bb0;
+    --border: rgba(120, 170, 255, 0.14);
+    --card: rgba(10, 18, 38, 0.55);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    min-height: 100vh;
+    background: var(--bg);
+    overflow-x: hidden;
+    position: relative;
+  }
+
+  /* ---------- animated RGB background ---------- */
+  .bg-layer { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  .grid {
+    position: fixed; inset: -2px; z-index: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(30,155,255,0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(30,155,255,0.06) 1px, transparent 1px);
+    background-size: 46px 46px;
+    mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 75%);
+    -webkit-mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 75%);
+  }
+  .glow {
+    position: fixed; border-radius: 50%; filter: blur(90px); opacity: .55; z-index: 0;
+    pointer-events: none; animation: float 14s ease-in-out infinite;
+  }
+  .glow.blue { width: 520px; height: 520px; background: #0a4fd0; top: -160px; left: -120px; }
+  .glow.red  { width: 480px; height: 480px; background: #c20030; top: -120px; right: -140px; animation-delay: -7s; }
+  .glow.mid  { width: 420px; height: 420px; background: #2a00aa; bottom: -180px; left: 35%; animation-delay: -3s; opacity:.4; }
+  @keyframes float {
+    0%,100% { transform: translate(0,0) scale(1); }
+    50% { transform: translate(40px, 40px) scale(1.12); }
+  }
+
+  .wrap { position: relative; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 46px 18px 70px; }
+
+  /* ---------- header ---------- */
+  .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  .logo {
+    width: 54px; height: 54px; border-radius: 15px; flex: none; display: grid; place-items: center;
+    font-size: 27px; position: relative;
+    background: linear-gradient(135deg, #0a1a3d, #160a2e);
+    border: 1px solid rgba(120,170,255,.3);
+    box-shadow: 0 0 24px rgba(30,155,255,.5), inset 0 0 14px rgba(255,45,85,.25);
+    animation: logoPulse 3.5s ease-in-out infinite;
+  }
+  @keyframes logoPulse {
+    0%,100% { box-shadow: 0 0 22px rgba(30,155,255,.45), inset 0 0 12px rgba(255,45,85,.2); }
+    50% { box-shadow: 0 0 34px rgba(255,45,85,.55), inset 0 0 18px rgba(30,155,255,.4); }
+  }
+  h1 {
+    font-size: 27px; margin: 0; font-weight: 800; letter-spacing: .5px;
+    background: linear-gradient(90deg, #3fb6ff 0%, #b9d6ff 40%, #ff5d7a 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    background-size: 200% auto; animation: shine 6s linear infinite;
+  }
+  @keyframes shine { to { background-position: 200% center; } }
+  .subtitle { color: var(--muted); font-size: 13.5px; margin: 3px 0 22px; letter-spacing: .3px; }
+
+  .model-badge {
+    display: inline-flex; gap: 7px; align-items: center; font-size: 12px; color: var(--muted);
+    background: rgba(30,155,255,.06); border: 1px solid var(--border);
+    border-radius: 999px; padding: 6px 13px; margin-bottom: 18px;
+  }
+  .model-badge .pin { width: 7px; height: 7px; border-radius: 50%; background: var(--blue);
+    box-shadow: 0 0 8px var(--blue); animation: blink 1.6s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  .warnbox {
+    background: rgba(255,45,85,.10); border: 1px solid rgba(255,45,85,.4); color: #ffb3c2;
+    border-radius: 12px; padding: 14px 16px; font-size: 14px; margin-bottom: 18px;
+  }
+  code { background: rgba(0,0,0,.45); padding: 2px 7px; border-radius: 6px; font-size: 13px; color: #9fd0ff; }
+
+  /* ---------- card ---------- */
+  .card {
+    position: relative; background: var(--card); border: 1px solid var(--border);
+    border-radius: 20px; padding: 24px; backdrop-filter: blur(14px);
+    box-shadow: 0 30px 80px rgba(0,0,0,.6);
+    overflow: hidden;
+  }
+  /* animated border sheen */
+  .card::before {
+    content: ""; position: absolute; inset: 0; border-radius: 20px; padding: 1px;
+    background: linear-gradient(120deg, transparent 20%, rgba(30,155,255,.6), rgba(255,45,85,.6), transparent 80%);
+    background-size: 300% 300%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: borderMove 8s linear infinite; pointer-events: none; opacity: .8;
+  }
+  @keyframes borderMove { to { background-position: 300% 0; } }
+
+  /* ---------- input ---------- */
+  .field { display: flex; gap: 10px; position: relative; z-index: 1; }
+  .input-shell { flex: 1; position: relative; min-width: 0; }
+  .input {
+    width: 100%; background: rgba(2,6,16,.75); border: 1px solid var(--border); color: var(--text);
+    border-radius: 13px; padding: 15px 16px; font-size: 15px; outline: none;
+    transition: border-color .2s, box-shadow .2s; font-family: inherit;
+  }
+  .input::placeholder { color: #566489; }
+  .input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(30,155,255,.22), 0 0 24px rgba(30,155,255,.25); }
+  .btn {
+    border: none; cursor: pointer; flex: none; color: #fff; font-weight: 700; font-size: 15px;
+    border-radius: 13px; padding: 0 24px; position: relative; overflow: hidden;
+    background: linear-gradient(135deg, var(--blue), #6a3bff 60%, var(--red));
+    background-size: 200% 200%; transition: transform .08s, box-shadow .2s;
+    box-shadow: 0 0 22px rgba(30,155,255,.4);
+    animation: btnShift 5s ease infinite;
+  }
+  @keyframes btnShift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+  .btn:hover { box-shadow: 0 0 32px rgba(255,45,85,.55); }
+  .btn:active { transform: translateY(1px) scale(.98); }
+  .btn:disabled { opacity: .7; cursor: progress; }
+
+  .examples { margin-top: 15px; display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 1; }
+  .examples .lbl { font-size: 12px; color: var(--muted); align-self: center; }
+  .chip {
+    font-size: 12px; color: #b9c6e8; cursor: pointer; background: rgba(30,155,255,.06);
+    border: 1px solid var(--border); border-radius: 999px; padding: 6px 13px;
+    transition: all .18s; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .chip:hover { background: rgba(30,155,255,.18); color: #fff; border-color: var(--blue); transform: translateY(-1px); box-shadow: 0 4px 14px rgba(30,155,255,.3); }
+
+  .error { color: var(--red-soft); font-size: 14px; margin-top: 14px; min-height: 0; position: relative; z-index: 1; }
+
+  /* ---------- scanning ---------- */
+  #scanner { display: none; margin-top: 22px; position: relative; z-index: 1; }
+  .scanline {
+    height: 3px; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--blue), var(--red), transparent);
+    background-size: 200% 100%; animation: scan 1s linear infinite;
+  }
+  @keyframes scan { to { background-position: -200% 0; } }
+  .scan-text { text-align: center; color: var(--muted); font-size: 13px; margin-top: 12px; letter-spacing: 3px; text-transform: uppercase; }
+
+  /* ---------- result ---------- */
+  #result { margin-top: 24px; display: none; position: relative; z-index: 1; }
+  .show { animation: pop .4s cubic-bezier(.2,.9,.25,1.2); }
+  @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+
+  .verdict {
+    display: flex; align-items: center; gap: 18px; border-radius: 16px; padding: 20px;
+    border: 1px solid var(--border); position: relative; overflow: hidden;
+  }
+  .verdict.safe   { background: linear-gradient(120deg, rgba(30,155,255,.16), rgba(30,155,255,.02)); border-color: rgba(30,155,255,.55); box-shadow: 0 0 40px rgba(30,155,255,.25) inset; }
+  .verdict.danger { background: linear-gradient(120deg, rgba(255,45,85,.18), rgba(255,45,85,.02)); border-color: rgba(255,45,85,.6);  box-shadow: 0 0 40px rgba(255,45,85,.28) inset; }
+  .verdict .icon { font-size: 30px; }
+  .vt { font-size: 22px; font-weight: 800; letter-spacing: .4px; }
+  .verdict.safe .vt   { color: var(--blue-soft); text-shadow: 0 0 18px rgba(30,155,255,.6); }
+  .verdict.danger .vt { color: var(--red-soft);  text-shadow: 0 0 18px rgba(255,45,85,.6); }
+  .vs { font-size: 12.5px; color: var(--muted); word-break: break-all; margin-top: 3px; }
+
+  /* circular gauge */
+  .ring { margin-left: auto; flex: none; position: relative; width: 120px; height: 120px; }
+  .ring svg { transform: rotate(-90deg); }
+  .ring .bg { stroke: rgba(255,255,255,.08); }
+  .ring .fg { stroke-linecap: round; transition: stroke-dashoffset 1s cubic-bezier(.2,.8,.2,1), stroke .6s; }
+  .ring .label { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+  .ring .pct { font-size: 27px; font-weight: 800; }
+  .ring .sub { font-size: 9px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; margin-top: 2px; }
+
+  .section-title {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 2px; color: var(--muted);
+    margin: 24px 0 12px; display: flex; align-items: center; gap: 10px;
+  }
+  .section-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
+
+  .highlights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
+  .hl {
+    background: rgba(2,6,16,.5); border: 1px solid var(--border); border-radius: 13px; padding: 14px 12px;
+    text-align: center; transition: transform .18s, border-color .18s, box-shadow .18s; cursor: default;
+    opacity: 0; transform: translateY(10px);
+  }
+  .hl.in { opacity: 1; transform: none; }
+  .hl:hover { transform: translateY(-3px); border-color: var(--blue); box-shadow: 0 8px 22px rgba(30,155,255,.25); }
+  .hl .v { font-size: 19px; font-weight: 800; }
+  .hl .v.danger { color: var(--red-soft); } .hl .v.good { color: var(--blue-soft); }
+  .hl .k { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  ul.signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+  ul.signals li {
+    display: flex; align-items: flex-start; gap: 11px; font-size: 14px; padding: 12px 14px;
+    border-radius: 11px; background: rgba(2,6,16,.5); border: 1px solid var(--border);
+    opacity: 0; transform: translateX(-12px); transition: transform .18s, border-color .18s, background .18s;
+  }
+  ul.signals li.in { opacity: 1; transform: none; }
+  ul.signals li:hover { background: rgba(30,155,255,.06); }
+  li.risk { border-left: 3px solid var(--red); }
+  li.good { border-left: 3px solid var(--blue); }
+  li .dot { flex: none; margin-top: 1px; font-size: 13px; }
+  li.risk .dot { color: var(--red-soft); } li.good .dot { color: var(--blue-soft); }
+
+  .footer { color: var(--muted); font-size: 12px; margin-top: 28px; text-align: center; line-height: 1.7; position: relative; z-index: 2; }
+
+  @media (max-width: 560px) {
+    .field { flex-direction: column; } .btn { padding: 14px; }
+    .verdict { flex-wrap: wrap; } .ring { margin: 6px auto 0; }
+    .highlights { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="glow blue"></div>
+  <div class="glow red"></div>
+  <div class="glow mid"></div>
+
+  <div class="wrap">
+    <div class="brand">
+      <div class="logo">🛡️</div>
+      <div>
+        <h1>PHISHING URL DETECTOR</h1>
+        <div class="subtitle">Lexical analysis × machine learning — neutralize malicious links in real time</div>
+      </div>
+    </div>
+
+    {% if model_info %}
+      <span class="model-badge"><span class="pin"></span> Model <b>{{ model_info.kind | upper }}</b> · trained {{ model_info.trained_at }}</span>
+    {% endif %}
+
+    {% if load_error %}
+      <div class="warnbox">⚠️ No trained model loaded. Run <code>python -m src.train --model rf</code> then restart this app.</div>
+    {% endif %}
+
+    <div class="card">
+      <div class="field">
+        <div class="input-shell">
+          <input id="url" class="input" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="Paste a URL  →  http://paypal-secure.login.tk/verify" />
+        </div>
+        <button id="check" class="btn">⚡ Analyze</button>
+      </div>
+
+      <div class="examples">
+        <span class="lbl">Try:</span>
+        <span class="chip" data-url="https://www.google.com/search?q=python">✓ google.com</span>
+        <span class="chip" data-url="http://paypal.com@evil-login.tk/account">⚠ @-redirect</span>
+        <span class="chip" data-url="http://192.168.1.5:8080/paypal/verify/index.php?id=abc123">⚠ IP login</span>
+        <span class="chip" data-url="http://bit.ly/3xKp9z">⚠ shortened</span>
+        <span class="chip" data-url="http://secure-login-verify.account-update.xyz/confirm?token=999">⚠ bad TLD</span>
+      </div>
+
+      <div id="error" class="error"></div>
+
+      <div id="scanner">
+        <div class="scanline"></div>
+        <div class="scan-text">Scanning&nbsp;URL&nbsp;structure…</div>
+      </div>
+
+      <div id="result">
+        <div id="verdict" class="verdict">
+          <div class="icon" id="vicon">🟢</div>
+          <div>
+            <div class="vt" id="vtitle">Safe</div>
+            <div class="vs" id="vurl"></div>
+          </div>
+          <div class="ring">
+            <svg width="120" height="120" viewBox="0 0 120 120">
+              <circle class="bg" cx="60" cy="60" r="52" fill="none" stroke-width="10"/>
+              <circle class="fg" id="ringFg" cx="60" cy="60" r="52" fill="none" stroke-width="10"
+                      stroke="#1e9bff" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
+            </svg>
+            <div class="label"><div><div class="pct" id="vpct">0%</div><div class="sub">threat</div></div></div>
+          </div>
+        </div>
+
+        <div class="section-title" id="hlTitle">Lexical fingerprint</div>
+        <div id="highlights" class="highlights"></div>
+
+        <div class="section-title" id="reasonsTitle">Signals</div>
+        <ul class="signals" id="signals"></ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      Detection is purely lexical — no page is fetched, so it's safe to test hostile links.<br>
+      Educational project · pair with blocklists &amp; content analysis for production defense.
+    </div>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const urlInput = $("url"), btn = $("check");
+  const RING_CIRC = 2 * Math.PI * 52; // 326.7
+
+  document.querySelectorAll(".chip").forEach(chip =>
+    chip.addEventListener("click", () => { urlInput.value = chip.dataset.url; analyze(); }));
+  urlInput.addEventListener("keydown", e => { if (e.key === "Enter") analyze(); });
+  btn.addEventListener("click", analyze);
+
+  function lerpColor(p) {
+    // blue (safe) -> red (danger)
+    const a = [30,155,255], b = [255,45,85];
+    const c = a.map((v,i) => Math.round(v + (b[i]-v)*p));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  const fmt = v => v === 1 ? "Yes" : v === 0 ? "No" : (v ?? "—");
+
+  async function analyze() {
+    const url = urlInput.value.trim();
+    $("error").textContent = "";
+    if (!url) { $("error").textContent = "Please enter a URL."; return; }
+
+    $("result").style.display = "none";
+    $("scanner").style.display = "block";
+    btn.disabled = true; btn.textContent = "Scanning…";
+
+    const started = Date.now();
+    try {
+      const res = await fetch("/api/check", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      const data = await res.json();
+      // keep the scan animation visible at least ~600ms for feel
+      const wait = Math.max(0, 650 - (Date.now() - started));
+      await new Promise(r => setTimeout(r, wait));
+      $("scanner").style.display = "none";
+      if (!res.ok) { $("error").textContent = data.error || "Something went wrong."; return; }
+      render(data);
+    } catch (err) {
+      $("scanner").style.display = "none";
+      $("error").textContent = "Network error: " + err.message;
+    } finally {
+      btn.disabled = false; btn.textContent = "⚡ Analyze";
+    }
+  }
+
+  function render(d) {
+    const phishing = d.is_phishing, p = d.probability;
+    const v = $("verdict");
+    v.className = "verdict " + (phishing ? "danger" : "safe");
+    $("vicon").textContent = phishing ? "🚨" : "✅";
+    $("vtitle").textContent = phishing ? "Likely Phishing" : "Looks Safe";
+    $("vurl").textContent = d.url;
+
+    // animated counter + ring
+    const target = Math.round(p * 100);
+    const col = lerpColor(p);
+    const ring = $("ringFg");
+    ring.style.stroke = col;
+    ring.style.strokeDashoffset = RING_CIRC * (1 - p);
+    $("vpct").style.color = col;
+    animateCount($("vpct"), target);
+
+    // highlights
+    const h = d.highlights || {};
+    const cells = [
+      ["URL length", h.url_length, h.url_length >= 75],
+      ["Subdomains", h.num_subdomains, h.num_subdomains >= 3],
+      ["Special chars", h.num_special_chars, h.num_special_chars >= 12],
+      ["HTTPS", fmt(h.uses_https), h.uses_https === 0],
+      ["Raw IP host", fmt(h.has_ip_address), h.has_ip_address === 1],
+      ["Host entropy", h.hostname_entropy, h.hostname_entropy >= 3.5],
+    ];
+    $("highlights").innerHTML = cells.map(([k,val,bad]) =>
+      `<div class="hl"><div class="v ${bad ? "danger":"good"}">${val ?? "—"}</div><div class="k">${k}</div></div>`).join("");
+
+    // signals
+    const list = $("signals");
+    if (phishing) {
+      $("reasonsTitle").textContent = "Risk signals detected";
+      const items = (d.reasons && d.reasons.length) ? d.reasons : ["Overall pattern resembles phishing."];
+      list.innerHTML = items.map(r => `<li class="risk"><span class="dot">▲</span><span>${r}</span></li>`).join("");
+    } else {
+      $("reasonsTitle").textContent = "Reassuring signals";
+      const items = (d.safe_signals && d.safe_signals.length) ? d.safe_signals : ["No notable risk signals found."];
+      list.innerHTML = items.map(r => `<li class="good"><span class="dot">●</span><span>${r}</span></li>`).join("");
+    }
+
+    const r = $("result");
+    r.style.display = "block";
+    r.classList.remove("show"); void r.offsetWidth; r.classList.add("show");
+
+    // stagger reveal
+    stagger(document.querySelectorAll(".hl"), 60);
+    stagger(document.querySelectorAll("#signals li"), 80);
+  }
+
+  function animateCount(el, target) {
+    const dur = 700, t0 = performance.now();
+    function step(t) {
+      const k = Math.min(1, (t - t0) / dur);
+      el.textContent = Math.round(target * (1 - Math.pow(1-k, 3))) + "%";
+      if (k < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+  function stagger(nodes, gap) {
+    nodes.forEach((n, i) => setTimeout(() => n.classList.add("in"), 120 + i * gap));
+  }
+
+  // subtle parallax on the glows for interactivity
+  document.addEventListener("mousemove", (e) => {
+    const x = (e.clientX / window.innerWidth - .5);
+    const y = (e.clientY / window.innerHeight - .5);
+    document.querySelector(".glow.blue").style.transform = `translate(${x*40}px, ${y*40}px)`;
+    document.querySelector(".glow.red").style.transform  = `translate(${-x*40}px, ${-y*40}px)`;
+  });
+</script>
+</body>
+</html>

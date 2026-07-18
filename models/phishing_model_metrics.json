@@ -1,0 +1,15 @@
+{
+  "model_kind": "rf",
+  "metrics": {
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "roc_auc": 1.0,
+    "cv_f1_mean": 1.0,
+    "cv_f1_std": 0.0
+  },
+  "trained_at": "2026-06-16 14:27:56",
+  "n_train": 3200,
+  "n_test": 800
+}
