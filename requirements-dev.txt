@@ -1,0 +1,10 @@
+# Extra packages needed only to TRAIN the model or run the test suite locally.
+# These are intentionally NOT in requirements.txt so Vercel does not bundle
+# them (xgboost + pandas alone are ~300 MB and blow the 500 MB function limit).
+#
+#   pip install -r requirements.txt -r requirements-dev.txt
+-r requirements.txt
+
+pandas>=2.0,<3      # src/dataset.py + src/train.py
+xgboost>=2.0,<3     # only for `python -m src.train --model xgb`
+pytest>=7.0         # run the tests: python -m pytest -q

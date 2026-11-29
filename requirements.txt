@@ -1,7 +1,10 @@
-flask>=3.0
-joblib>=1.3
-numpy>=1.24
-pandas>=2.0
-pytest>=7.0         # optional: only needed to run the test suite
-scikit-learn>=1.3
-xgboost>=2.0        # optional: only needed for --model xgb
+# Runtime dependencies for the Flask web app (app.py -> src.predict -> src.features).
+#
+# Vercel bundles EVERY package listed here into the serverless function and the
+# uncompressed bundle must stay under 500 MB, so only list what the deployed
+# app actually imports. Training-only / test-only packages (pandas, xgboost,
+# pytest) live in requirements-dev.txt and are NOT installed on Vercel.
+flask>=3.0,<4
+joblib>=1.3,<2
+numpy>=1.26,<3
+scikit-learn>=1.8,<1.9   # must match the training version of models/phishing_model.joblib (1.8.0)
