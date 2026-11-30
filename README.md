@@ -60,22 +60,30 @@ Example output:
 
 ## 🖥️ Web interface
 
-A smooth single-page web UI is included (`app.py` + `templates/index.html`).
+A clean, single-page web UI is included (`app.py` + `templates/index.html`). The
+template is fully self-contained — inline CSS, vanilla JS, system fonts and
+inline SVG icons, with no CDN, font download or build step — so it loads
+instantly and renders consistently everywhere.
 
 ```bash
 cd phishing_url_detector
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
 python -m src.train --model rf      # make sure a model exists first
 python app.py                       # starts the server
 ```
 
-Then open **http://127.0.0.1:5000** in your browser. Paste any URL (or click an
-example chip) and you'll get:
+Then open **http://127.0.0.1:5000** in your browser. As you type, the URL is broken
+down live (scheme · host · path) and classic tricks are flagged immediately —
+`paypal.com@evil-login.tk` shows *evil-login.tk* as the real host, raw-IP and
+punycode hosts get a warning badge. Press **Analyze** (or `Enter`) and you'll get:
 
-- a clear **Safe / Likely Phishing** verdict,
-- a **phishing-probability** gauge,
-- key lexical **highlights** (URL length, subdomains, HTTPS, host entropy…),
-- and the **risk / reassuring signals** that drove the decision.
+- a clear **Likely phishing / No phishing indicators** verdict,
+- the model's **phishing probability**, with the 50 % decision threshold marked,
+- the **risk signals** and **positive signals** that drove the decision,
+- and a table of the key **lexical features** (URL length, subdomains, HTTPS, host entropy…), each with an explanatory tooltip.
+
+Keyboard: `/` focuses the search box, `Esc` clears it. Recent checks are listed
+for the current page session only (never stored) and can be re-run with one click.
 
 > In VS Code you can also just press **F5** and pick **"0) Web app (Flask UI)"**.
 

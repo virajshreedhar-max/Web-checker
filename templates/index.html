@@ -1,420 +1,787 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Check whether a URL shows phishing indicators using lexical analysis and a machine-learning classifier.">
 <title>Phishing URL Detector</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232456d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E">
+{% set kind_name = {'rf': 'Random Forest', 'xgb': 'XGBoost'}.get(model_info.kind, model_info.kind|upper) if model_info else '' %}
 <style>
+  /* ------------------------------------------------------------------
+     Design tokens — neutral greys, one accent, semantic status colours.
+     ------------------------------------------------------------------ */
   :root {
-    --bg: #04060d;
-    --blue: #1e9bff;
-    --blue-soft: #3fb6ff;
-    --red: #ff2d55;
-    --red-soft: #ff5d7a;
-    --text: #e9f2ff;
-    --muted: #7d8bb0;
-    --border: rgba(120, 170, 255, 0.14);
-    --card: rgba(10, 18, 38, 0.55);
+    --bg: #f7f8fa;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --border: #e4e7eb;
+    --border-strong: #d0d5dd;
+
+    --text: #101828;
+    --text-2: #475467;
+    --text-3: #667085;
+
+    --accent: #2456d6;
+    --accent-hover: #1e47b0;
+    --accent-soft: rgba(36, 86, 214, 0.12);
+
+    --ok: #067647;        --ok-fill: #17b26a;   --ok-soft: #ecfdf3;   --ok-border: #abefc6;
+    --warn: #b54708;      --warn-fill: #f79009; --warn-soft: #fffaeb; --warn-border: #fedf89;
+    --danger: #b42318;    --danger-fill: #f04438; --danger-soft: #fef3f2; --danger-border: #fecdca;
+
+    --radius: 12px;
+    --radius-sm: 8px;
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
   body {
-    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
-    color: var(--text);
-    min-height: 100vh;
+    margin: 0;
     background: var(--bg);
-    overflow-x: hidden;
-    position: relative;
+    color: var(--text);
+    font: 15px/1.5 var(--font);
+    -webkit-font-smoothing: antialiased;
   }
+  code, .mono { font-family: var(--mono); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button { font: inherit; }
+  svg { display: block; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .container { width: 100%; max-width: 880px; margin: 0 auto; padding: 0 20px; }
 
-  /* ---------- animated RGB background ---------- */
-  .bg-layer { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
-  .grid {
-    position: fixed; inset: -2px; z-index: 0; pointer-events: none;
-    background-image:
-      linear-gradient(rgba(30,155,255,0.06) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(30,155,255,0.06) 1px, transparent 1px);
-    background-size: 46px 46px;
-    mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 75%);
-    -webkit-mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 75%);
-  }
-  .glow {
-    position: fixed; border-radius: 50%; filter: blur(90px); opacity: .55; z-index: 0;
-    pointer-events: none; animation: float 14s ease-in-out infinite;
-  }
-  .glow.blue { width: 520px; height: 520px; background: #0a4fd0; top: -160px; left: -120px; }
-  .glow.red  { width: 480px; height: 480px; background: #c20030; top: -120px; right: -140px; animation-delay: -7s; }
-  .glow.mid  { width: 420px; height: 420px; background: #2a00aa; bottom: -180px; left: 35%; animation-delay: -3s; opacity:.4; }
-  @keyframes float {
-    0%,100% { transform: translate(0,0) scale(1); }
-    50% { transform: translate(40px, 40px) scale(1.12); }
-  }
+  /* ---------- top bar ---------- */
+  .topbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .topbar-inner { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 16px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+  .brand:hover { text-decoration: none; }
+  .brand svg { color: var(--accent); }
+  .topbar-nav { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--text-2); }
+  .status { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+  .status .dot.ok { background: var(--ok-fill); }
+  .status .dot.err { background: var(--danger-fill); }
+  .status .sep { color: var(--border-strong); }
+  .topbar-link { color: var(--text-2); font-weight: 500; }
+  .topbar-link:hover { color: var(--text); text-decoration: none; }
 
-  .wrap { position: relative; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 46px 18px 70px; }
+  /* ---------- page body ---------- */
+  main { padding: 40px 0 48px; }
+  .intro { margin-bottom: 24px; }
+  .intro h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; }
+  .intro p { margin: 0; color: var(--text-2); max-width: 62ch; }
 
-  /* ---------- header ---------- */
-  .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
-  .logo {
-    width: 54px; height: 54px; border-radius: 15px; flex: none; display: grid; place-items: center;
-    font-size: 27px; position: relative;
-    background: linear-gradient(135deg, #0a1a3d, #160a2e);
-    border: 1px solid rgba(120,170,255,.3);
-    box-shadow: 0 0 24px rgba(30,155,255,.5), inset 0 0 14px rgba(255,45,85,.25);
-    animation: logoPulse 3.5s ease-in-out infinite;
+  /* ---------- search form ---------- */
+  .check-form {
+    display: flex; gap: 8px; padding: 6px;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    transition: border-color .15s ease, box-shadow .15s ease;
   }
-  @keyframes logoPulse {
-    0%,100% { box-shadow: 0 0 22px rgba(30,155,255,.45), inset 0 0 12px rgba(255,45,85,.2); }
-    50% { box-shadow: 0 0 34px rgba(255,45,85,.55), inset 0 0 18px rgba(30,155,255,.4); }
-  }
-  h1 {
-    font-size: 27px; margin: 0; font-weight: 800; letter-spacing: .5px;
-    background: linear-gradient(90deg, #3fb6ff 0%, #b9d6ff 40%, #ff5d7a 100%);
-    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-    background-size: 200% auto; animation: shine 6s linear infinite;
-  }
-  @keyframes shine { to { background-position: 200% center; } }
-  .subtitle { color: var(--muted); font-size: 13.5px; margin: 3px 0 22px; letter-spacing: .3px; }
-
-  .model-badge {
-    display: inline-flex; gap: 7px; align-items: center; font-size: 12px; color: var(--muted);
-    background: rgba(30,155,255,.06); border: 1px solid var(--border);
-    border-radius: 999px; padding: 6px 13px; margin-bottom: 18px;
-  }
-  .model-badge .pin { width: 7px; height: 7px; border-radius: 50%; background: var(--blue);
-    box-shadow: 0 0 8px var(--blue); animation: blink 1.6s ease-in-out infinite; }
-  @keyframes blink { 50% { opacity: .35; } }
-
-  .warnbox {
-    background: rgba(255,45,85,.10); border: 1px solid rgba(255,45,85,.4); color: #ffb3c2;
-    border-radius: 12px; padding: 14px 16px; font-size: 14px; margin-bottom: 18px;
-  }
-  code { background: rgba(0,0,0,.45); padding: 2px 7px; border-radius: 6px; font-size: 13px; color: #9fd0ff; }
-
-  /* ---------- card ---------- */
-  .card {
-    position: relative; background: var(--card); border: 1px solid var(--border);
-    border-radius: 20px; padding: 24px; backdrop-filter: blur(14px);
-    box-shadow: 0 30px 80px rgba(0,0,0,.6);
-    overflow: hidden;
-  }
-  /* animated border sheen */
-  .card::before {
-    content: ""; position: absolute; inset: 0; border-radius: 20px; padding: 1px;
-    background: linear-gradient(120deg, transparent 20%, rgba(30,155,255,.6), rgba(255,45,85,.6), transparent 80%);
-    background-size: 300% 300%;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor; mask-composite: exclude;
-    animation: borderMove 8s linear infinite; pointer-events: none; opacity: .8;
-  }
-  @keyframes borderMove { to { background-position: 300% 0; } }
-
-  /* ---------- input ---------- */
-  .field { display: flex; gap: 10px; position: relative; z-index: 1; }
-  .input-shell { flex: 1; position: relative; min-width: 0; }
+  .check-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .input-wrap { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 10px; color: var(--text-3); }
   .input {
-    width: 100%; background: rgba(2,6,16,.75); border: 1px solid var(--border); color: var(--text);
-    border-radius: 13px; padding: 15px 16px; font-size: 15px; outline: none;
-    transition: border-color .2s, box-shadow .2s; font-family: inherit;
+    flex: 1; min-width: 0; padding: 10px 0; border: 0; background: transparent;
+    font: 14.5px/1.4 var(--mono); color: var(--text);
   }
-  .input::placeholder { color: #566489; }
-  .input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(30,155,255,.22), 0 0 24px rgba(30,155,255,.25); }
+  .input:focus { outline: none; }
+  .input::placeholder { color: var(--text-3); }
+  .kbd {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    min-width: 22px; height: 22px; padding: 0 6px;
+    border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px;
+    background: var(--surface); color: var(--text-3); font: 12px/1 var(--mono);
+    transition: opacity .15s ease;
+  }
+  .kbd.hide { opacity: 0; }
   .btn {
-    border: none; cursor: pointer; flex: none; color: #fff; font-weight: 700; font-size: 15px;
-    border-radius: 13px; padding: 0 24px; position: relative; overflow: hidden;
-    background: linear-gradient(135deg, var(--blue), #6a3bff 60%, var(--red));
-    background-size: 200% 200%; transition: transform .08s, box-shadow .2s;
-    box-shadow: 0 0 22px rgba(30,155,255,.4);
-    animation: btnShift 5s ease infinite;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 116px; padding: 10px 16px; border: 1px solid transparent; border-radius: var(--radius-sm);
+    font-size: 14px; font-weight: 500; cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .08s ease;
   }
-  @keyframes btnShift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
-  .btn:hover { box-shadow: 0 0 32px rgba(255,45,85,.55); }
-  .btn:active { transform: translateY(1px) scale(.98); }
-  .btn:disabled { opacity: .7; cursor: progress; }
-
-  .examples { margin-top: 15px; display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 1; }
-  .examples .lbl { font-size: 12px; color: var(--muted); align-self: center; }
-  .chip {
-    font-size: 12px; color: #b9c6e8; cursor: pointer; background: rgba(30,155,255,.06);
-    border: 1px solid var(--border); border-radius: 999px; padding: 6px 13px;
-    transition: all .18s; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:active:not(:disabled) { transform: translateY(1px); }
+  .btn-primary:disabled { cursor: progress; opacity: .75; }
+  .spinner {
+    display: none; width: 15px; height: 15px; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff;
+    animation: spin .7s linear infinite;
   }
-  .chip:hover { background: rgba(30,155,255,.18); color: #fff; border-color: var(--blue); transform: translateY(-1px); box-shadow: 0 4px 14px rgba(30,155,255,.3); }
+  .btn.loading .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
-  .error { color: var(--red-soft); font-size: 14px; margin-top: 14px; min-height: 0; position: relative; z-index: 1; }
-
-  /* ---------- scanning ---------- */
-  #scanner { display: none; margin-top: 22px; position: relative; z-index: 1; }
-  .scanline {
-    height: 3px; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--blue), var(--red), transparent);
-    background-size: 200% 100%; animation: scan 1s linear infinite;
+  /* live URL breakdown — mirrors the analyzer's own parsing */
+  .url-preview {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-top: 10px; padding: 8px 12px; min-height: 38px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+    animation: fade .15s ease-out;
   }
-  @keyframes scan { to { background-position: -200% 0; } }
-  .scan-text { text-align: center; color: var(--muted); font-size: 13px; margin-top: 12px; letter-spacing: 3px; text-transform: uppercase; }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  .up-segments { display: flex; align-items: center; flex: 1; min-width: 0; white-space: nowrap; }
+  .up-scheme { color: var(--text-3); }
+  .up-scheme.https { color: var(--ok); }
+  .up-scheme.inferred { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+  .up-host { color: var(--text); font-weight: 600; }
+  .up-host.ip { color: var(--warn); }
+  .up-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); }
+  .up-flags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .up-invalid { color: var(--text-3); font-style: italic; font-family: var(--font); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; white-space: nowrap;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text-2);
+    font: 500 11.5px/1.4 var(--font);
+  }
+  .badge.danger { background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger); }
+  .badge.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
+
+  .examples { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; margin-top: 12px; font-size: 13px; color: var(--text-3); }
+  .examples-label { margin-right: 6px; }
+  .example {
+    padding: 3px 8px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+    font-family: var(--mono); font-size: 12.5px; color: var(--text-2);
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .example:hover { background: var(--surface-2); color: var(--text); }
+  .example:active { background: var(--border); }
+  .example:disabled { opacity: .5; cursor: default; }
+
+  /* ---------- alerts ---------- */
+  .alert {
+    display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; padding: 12px 14px;
+    border: 1px solid; border-radius: 10px; font-size: 14px; line-height: 1.45;
+  }
+  .alert svg { flex: none; margin-top: 2px; }
+  .alert-error { background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger); }
+  .alert code { padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .05); font-size: 13px; }
 
   /* ---------- result ---------- */
-  #result { margin-top: 24px; display: none; position: relative; z-index: 1; }
-  .show { animation: pop .4s cubic-bezier(.2,.9,.25,1.2); }
-  @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+  .result { display: flex; flex-direction: column; gap: 16px; margin-top: 28px; transition: opacity .15s ease; }
+  .result.is-loading { opacity: .45; pointer-events: none; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .result.enter > * { animation: rise .28s ease-out both; }
+  .result.enter > :nth-child(2) { animation-delay: 50ms; }
+  .result.enter > :nth-child(3) { animation-delay: 100ms; }
+  .result.enter > :nth-child(4) { animation-delay: 150ms; }
+  .result.enter .signal-list li { animation: rise .25s ease-out both; animation-delay: calc(var(--i, 0) * 35ms + 160ms); }
 
   .verdict {
-    display: flex; align-items: center; gap: 18px; border-radius: 16px; padding: 20px;
-    border: 1px solid var(--border); position: relative; overflow: hidden;
+    display: flex; align-items: flex-start; gap: 16px; padding: 20px;
+    background: var(--surface); border: 1px solid var(--border); border-left-width: 4px;
+    border-radius: var(--radius); box-shadow: var(--shadow-sm);
   }
-  .verdict.safe   { background: linear-gradient(120deg, rgba(30,155,255,.16), rgba(30,155,255,.02)); border-color: rgba(30,155,255,.55); box-shadow: 0 0 40px rgba(30,155,255,.25) inset; }
-  .verdict.danger { background: linear-gradient(120deg, rgba(255,45,85,.18), rgba(255,45,85,.02)); border-color: rgba(255,45,85,.6);  box-shadow: 0 0 40px rgba(255,45,85,.28) inset; }
-  .verdict .icon { font-size: 30px; }
-  .vt { font-size: 22px; font-weight: 800; letter-spacing: .4px; }
-  .verdict.safe .vt   { color: var(--blue-soft); text-shadow: 0 0 18px rgba(30,155,255,.6); }
-  .verdict.danger .vt { color: var(--red-soft);  text-shadow: 0 0 18px rgba(255,45,85,.6); }
-  .vs { font-size: 12.5px; color: var(--muted); word-break: break-all; margin-top: 3px; }
-
-  /* circular gauge */
-  .ring { margin-left: auto; flex: none; position: relative; width: 120px; height: 120px; }
-  .ring svg { transform: rotate(-90deg); }
-  .ring .bg { stroke: rgba(255,255,255,.08); }
-  .ring .fg { stroke-linecap: round; transition: stroke-dashoffset 1s cubic-bezier(.2,.8,.2,1), stroke .6s; }
-  .ring .label { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
-  .ring .pct { font-size: 27px; font-weight: 800; }
-  .ring .sub { font-size: 9px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; margin-top: 2px; }
-
-  .section-title {
-    font-size: 11.5px; text-transform: uppercase; letter-spacing: 2px; color: var(--muted);
-    margin: 24px 0 12px; display: flex; align-items: center; gap: 10px;
+  .verdict--safe { border-left-color: var(--ok-fill); }
+  .verdict--danger { border-left-color: var(--danger-fill); }
+  .verdict-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; }
+  .verdict--safe .verdict-icon { background: var(--ok-soft); color: var(--ok); }
+  .verdict--danger .verdict-icon { background: var(--danger-soft); color: var(--danger); }
+  .verdict-body { flex: 1; min-width: 0; }
+  .verdict-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+  .verdict-sub { margin-top: 4px; color: var(--text-2); font-size: 14px; }
+  .verdict-url { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-width: 0; }
+  .verdict-url code {
+    flex: 1; min-width: 0; padding: 6px 10px; overflow-wrap: anywhere;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+    font-size: 13px; color: var(--text-2);
   }
-  .section-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
-
-  .highlights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
-  .hl {
-    background: rgba(2,6,16,.5); border: 1px solid var(--border); border-radius: 13px; padding: 14px 12px;
-    text-align: center; transition: transform .18s, border-color .18s, box-shadow .18s; cursor: default;
-    opacity: 0; transform: translateY(10px);
+  .icon-btn {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface); color: var(--text-3); cursor: pointer;
+    transition: background-color .12s ease, color .12s ease, border-color .12s ease;
   }
-  .hl.in { opacity: 1; transform: none; }
-  .hl:hover { transform: translateY(-3px); border-color: var(--blue); box-shadow: 0 8px 22px rgba(30,155,255,.25); }
-  .hl .v { font-size: 19px; font-weight: 800; }
-  .hl .v.danger { color: var(--red-soft); } .hl .v.good { color: var(--blue-soft); }
-  .hl .k { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+  .icon-btn:active { background: var(--border); }
+  .icon-btn .i-check { display: none; }
+  .icon-btn.copied { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+  .icon-btn.copied .i-copy { display: none; }
+  .icon-btn.copied .i-check { display: block; }
+  .verdict-score { flex: none; min-width: 104px; text-align: right; }
+  .score-value { font-size: 28px; line-height: 1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .verdict--safe .score-value { color: var(--ok); }
+  .verdict--danger .score-value { color: var(--danger); }
+  .score-label { margin-top: 6px; font-size: 12px; color: var(--text-3); }
 
-  ul.signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
-  ul.signals li {
-    display: flex; align-items: flex-start; gap: 11px; font-size: 14px; padding: 12px 14px;
-    border-radius: 11px; background: rgba(2,6,16,.5); border: 1px solid var(--border);
-    opacity: 0; transform: translateX(-12px); transition: transform .18s, border-color .18s, background .18s;
+  /* probability meter with decision threshold */
+  .meter { padding: 0 4px; }
+  .meter-track { position: relative; height: 8px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; }
+  .meter-fill { width: 0; height: 100%; border-radius: 999px; background: var(--ok-fill); transition: width .5s cubic-bezier(.2, .8, .2, 1), background-color .3s ease; }
+  .meter-threshold { position: absolute; top: -1px; bottom: -1px; left: 50%; width: 2px; background: var(--text-3); opacity: .55; }
+  .meter-scale { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--text-3); }
+
+  /* panels */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .panel-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .panel-head svg { color: var(--text-3); }
+  .panel-head.risk svg { color: var(--danger); }
+  .panel-head.safe svg { color: var(--ok); }
+  .count {
+    margin-left: auto; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px;
+    background: var(--surface-2); color: var(--text-2); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums;
   }
-  ul.signals li.in { opacity: 1; transform: none; }
-  ul.signals li:hover { background: rgba(30,155,255,.06); }
-  li.risk { border-left: 3px solid var(--red); }
-  li.good { border-left: 3px solid var(--blue); }
-  li .dot { flex: none; margin-top: 1px; font-size: 13px; }
-  li.risk .dot { color: var(--red-soft); } li.good .dot { color: var(--blue-soft); }
+  .panel-note { margin-left: auto; font-size: 12px; color: var(--text-3); }
+  .btn-ghost {
+    margin-left: auto; padding: 4px 8px; border: 0; border-radius: 6px; background: none;
+    color: var(--text-3); font-size: 12.5px; cursor: pointer; transition: background-color .12s ease, color .12s ease;
+  }
+  .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .signal-list { list-style: none; margin: 0; padding: 6px 0; }
+  .signal-list li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 16px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+  .signal-list li svg { flex: none; margin-top: 3px; }
+  .signal-list.list-risk li svg { color: var(--danger); }
+  .signal-list.list-safe li svg { color: var(--ok); }
+  .signal-list li.empty { color: var(--text-3); }
 
-  .footer { color: var(--muted); font-size: 12px; margin-top: 28px; text-align: center; line-height: 1.7; position: relative; z-index: 2; }
+  /* lexical features grid — hairlines drawn with gap + background; cells carry explanatory tooltips */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 0; background: var(--border); border-top: 1px solid var(--border); }
+  .feature { padding: 14px 16px; background: var(--surface); cursor: help; transition: background-color .12s ease; }
+  .feature:hover { background: #fafbfc; }
+  .feature:focus-visible { outline-offset: -2px; }
+  .feature dt { font-size: 12px; color: var(--text-3); }
+  .feature dd { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 0; }
+  .feature .val { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+  .feature .flag { font-size: 12px; color: var(--text-3); }
+  .feature .flag.risk { color: var(--danger); }
+  .feature .flag.good { color: var(--ok); }
+  .feature .info { margin-left: auto; color: #98a2b3; opacity: 0; transition: opacity .12s ease; }
+  .feature:hover .info, .feature:focus-visible .info { opacity: 1; }
 
-  @media (max-width: 560px) {
-    .field { flex-direction: column; } .btn { padding: 14px; }
-    .verdict { flex-wrap: wrap; } .ring { margin: 6px auto 0; }
-    .highlights { grid-template-columns: repeat(2, 1fr); }
+  /* shared tooltip (positioned by JS, so panel overflow never clips it) */
+  .tooltip {
+    position: fixed; z-index: 50; max-width: 260px; padding: 8px 10px; pointer-events: none;
+    background: #1d2939; color: #f2f4f7; border-radius: 6px; font-size: 12.5px; line-height: 1.45;
+    box-shadow: 0 4px 12px rgba(16, 24, 40, .14); opacity: 0; transform: translateY(3px);
+    transition: opacity .12s ease, transform .12s ease;
+  }
+  .tooltip.show { opacity: 1; transform: none; }
+  .tooltip::after {
+    content: ""; position: absolute; left: var(--arrow-x, 50%); bottom: -5px; width: 10px; height: 10px;
+    background: inherit; transform: translateX(-50%) rotate(45deg);
+  }
+  .tooltip.below::after { bottom: auto; top: -5px; }
+
+  /* recent checks (kept in memory for this page session only) */
+  .history-row {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; text-align: left;
+    border: 0; border-top: 1px solid var(--border); background: var(--surface); cursor: pointer;
+    transition: background-color .12s ease;
+  }
+  .history-row:hover { background: var(--surface-2); }
+  .history-row:active { background: var(--border); }
+  .history-row .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  .history-row .dot.ok { background: var(--ok-fill); }
+  .history-row .dot.danger { background: var(--danger-fill); }
+  .history-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text); }
+  .history-row .hl { flex: none; font-size: 12px; color: var(--text-3); }
+  .history-row .hp { flex: none; min-width: 40px; text-align: right; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+  /* ---------- footer ---------- */
+  .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 13px; }
+  .footer p { margin: 0 0 6px; }
+
+  @media (max-width: 640px) {
+    main { padding: 28px 0 40px; }
+    .intro h1 { font-size: 21px; }
+    .topbar-nav { gap: 14px; }
+    .brand span { white-space: nowrap; }
+    .status span:not(.dot) { display: none; }   /* keep only the status dot; title attr carries the detail */
+    .check-form { flex-direction: column; padding: 8px; }
+    .input-wrap { padding: 2px 6px; }
+    .input { font-size: 13.5px; }
+    .btn-primary { width: 100%; padding: 12px; }
+    /* flags always get their own row so they can never squeeze the URL segments */
+    .url-preview { flex-wrap: wrap; row-gap: 6px; }
+    .up-segments, .up-flags { flex: 1 1 100%; }
+    .up-flags { justify-content: flex-start; }
+    /* Explicit grid avoids flex-wrap squeezing the body column. */
+    .verdict { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 16px; row-gap: 12px; padding: 16px; }
+    .verdict-icon { grid-column: 1; grid-row: 1; }
+    .verdict-score { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; display: flex; align-items: baseline; gap: 8px; min-width: 0; text-align: right; }
+    .score-label { margin-top: 0; }
+    .verdict-body { grid-column: 1 / -1; grid-row: 2; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .features { grid-template-columns: 1fr 1fr; }
+    .history-row .hl { display: none; }
+    .hide-sm { display: none; }
+  }
+  @media (hover: none) {
+    .kbd, .feature .info { display: none; }   /* keyboard hint and hover cue are meaningless on touch */
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
   }
 </style>
 </head>
 <body>
-  <div class="grid"></div>
-  <div class="glow blue"></div>
-  <div class="glow red"></div>
-  <div class="glow mid"></div>
-
-  <div class="wrap">
-    <div class="brand">
-      <div class="logo">🛡️</div>
-      <div>
-        <h1>PHISHING URL DETECTOR</h1>
-        <div class="subtitle">Lexical analysis × machine learning — neutralize malicious links in real time</div>
-      </div>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/" aria-label="Phishing URL Detector — home">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <span>Phishing URL Detector</span>
+      </a>
+      <nav class="topbar-nav" aria-label="Site">
+        {% if model_info %}
+          <span class="status" title="Trained {{ model_info.trained_at }}">
+            <span class="dot ok" aria-hidden="true"></span>
+            <span>Model ready</span>
+            <span class="sep hide-sm" aria-hidden="true">·</span>
+            <span class="hide-sm">{{ kind_name }}</span>
+            <span class="sep hide-sm" aria-hidden="true">·</span>
+            <span class="mono hide-sm">{{ model_info.trained_at[:10] }}</span>
+          </span>
+        {% elif load_error %}
+          <span class="status">
+            <span class="dot err" aria-hidden="true"></span>
+            <span>Model unavailable</span>
+          </span>
+        {% endif %}
+        <a class="topbar-link" href="https://github.com/virajshreedhar-max/Web-checker" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
     </div>
+  </header>
 
-    {% if model_info %}
-      <span class="model-badge"><span class="pin"></span> Model <b>{{ model_info.kind | upper }}</b> · trained {{ model_info.trained_at }}</span>
-    {% endif %}
+  <main class="container">
+    <section class="intro">
+      <h1>Check a URL for phishing indicators</h1>
+      <p>Paste a link to analyze its structure with a machine-learning classifier. The URL is inspected as text only — nothing is fetched, resolved or opened.</p>
+    </section>
 
     {% if load_error %}
-      <div class="warnbox">⚠️ No trained model loaded. Run <code>python -m src.train --model rf</code> then restart this app.</div>
+      <div class="alert alert-error" role="alert">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>
+        </svg>
+        <div>No trained model is loaded, so URLs cannot be analyzed yet. Train one with <code>python -m src.train --model rf</code> and restart the server.</div>
+      </div>
     {% endif %}
 
-    <div class="card">
-      <div class="field">
-        <div class="input-shell">
-          <input id="url" class="input" type="text" autocomplete="off" spellcheck="false"
-                 placeholder="Paste a URL  →  http://paypal-secure.login.tk/verify" />
-        </div>
-        <button id="check" class="btn">⚡ Analyze</button>
+    <form id="check-form" class="check-form" novalidate>
+      <label for="url" class="visually-hidden">URL to analyze</label>
+      <div class="input-wrap">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input id="url" class="input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+               aria-keyshortcuts="/" placeholder="https://example.com/login?verify=account">
+        <kbd class="kbd" id="kbd-hint" aria-hidden="true">/</kbd>
       </div>
+      <button id="check" class="btn btn-primary" type="submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="btn-label">Analyze</span>
+      </button>
+    </form>
 
-      <div class="examples">
-        <span class="lbl">Try:</span>
-        <span class="chip" data-url="https://www.google.com/search?q=python">✓ google.com</span>
-        <span class="chip" data-url="http://paypal.com@evil-login.tk/account">⚠ @-redirect</span>
-        <span class="chip" data-url="http://192.168.1.5:8080/paypal/verify/index.php?id=abc123">⚠ IP login</span>
-        <span class="chip" data-url="http://bit.ly/3xKp9z">⚠ shortened</span>
-        <span class="chip" data-url="http://secure-login-verify.account-update.xyz/confirm?token=999">⚠ bad TLD</span>
-      </div>
+    <div id="url-preview" class="url-preview" hidden></div>
 
-      <div id="error" class="error"></div>
+    <div class="examples">
+      <span class="examples-label">Examples</span>
+      <button type="button" class="example" data-url="https://www.google.com/search?q=python" title="https://www.google.com/search?q=python">google.com/search</button>
+      <button type="button" class="example" data-url="http://paypal.com@evil-login.tk/account" title="http://paypal.com@evil-login.tk/account">paypal.com@evil-login.tk</button>
+      <button type="button" class="example" data-url="http://192.168.1.5:8080/paypal/verify/index.php?id=abc123" title="http://192.168.1.5:8080/paypal/verify/index.php?id=abc123">192.168.1.5:8080/paypal</button>
+      <button type="button" class="example" data-url="http://bit.ly/3xKp9z" title="http://bit.ly/3xKp9z">bit.ly/3xKp9z</button>
+      <button type="button" class="example" data-url="http://secure-login-verify.account-update.xyz/confirm?token=999" title="http://secure-login-verify.account-update.xyz/confirm?token=999">secure-login-verify.account-update.xyz</button>
+    </div>
 
-      <div id="scanner">
-        <div class="scanline"></div>
-        <div class="scan-text">Scanning&nbsp;URL&nbsp;structure…</div>
-      </div>
+    <div id="error" class="alert alert-error" role="alert" hidden></div>
 
-      <div id="result">
-        <div id="verdict" class="verdict">
-          <div class="icon" id="vicon">🟢</div>
-          <div>
-            <div class="vt" id="vtitle">Safe</div>
-            <div class="vs" id="vurl"></div>
+    <section id="result" class="result" aria-live="polite" hidden>
+      <div id="verdict" class="verdict">
+        <div class="verdict-icon" id="verdict-icon" aria-hidden="true"></div>
+        <div class="verdict-body">
+          <h2 class="verdict-title" id="verdict-title"></h2>
+          <p class="verdict-sub" id="verdict-sub"></p>
+          <div class="verdict-url">
+            <code id="verdict-url"></code>
+            <button type="button" class="icon-btn" id="copy" title="Copy URL" aria-label="Copy URL">
+              <svg class="i-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+              </svg>
+              <svg class="i-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 6 9 17l-5-5"/>
+              </svg>
+            </button>
           </div>
-          <div class="ring">
-            <svg width="120" height="120" viewBox="0 0 120 120">
-              <circle class="bg" cx="60" cy="60" r="52" fill="none" stroke-width="10"/>
-              <circle class="fg" id="ringFg" cx="60" cy="60" r="52" fill="none" stroke-width="10"
-                      stroke="#1e9bff" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
+        </div>
+        <div class="verdict-score">
+          <div class="score-value" id="score-value">0%</div>
+          <div class="score-label">phishing probability</div>
+        </div>
+      </div>
+
+      <div class="meter" aria-hidden="true">
+        <div class="meter-track">
+          <div class="meter-fill" id="meter-fill"></div>
+          <div class="meter-threshold"></div>
+        </div>
+        <div class="meter-scale"><span>0%</span><span>decision threshold 50%</span><span>100%</span></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head risk">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>
             </svg>
-            <div class="label"><div><div class="pct" id="vpct">0%</div><div class="sub">threat</div></div></div>
+            <h3>Risk signals</h3>
+            <span class="count" id="risk-count">0</span>
           </div>
+          <ul class="signal-list list-risk" id="risks"></ul>
         </div>
-
-        <div class="section-title" id="hlTitle">Lexical fingerprint</div>
-        <div id="highlights" class="highlights"></div>
-
-        <div class="section-title" id="reasonsTitle">Signals</div>
-        <ul class="signals" id="signals"></ul>
+        <div class="panel">
+          <div class="panel-head safe">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>
+            </svg>
+            <h3>Positive signals</h3>
+            <span class="count" id="safe-count">0</span>
+          </div>
+          <ul class="signal-list list-safe" id="safes"></ul>
+        </div>
       </div>
-    </div>
 
-    <div class="footer">
-      Detection is purely lexical — no page is fetched, so it's safe to test hostile links.<br>
-      Educational project · pair with blocklists &amp; content analysis for production defense.
-    </div>
-  </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Lexical features</h3>
+          <span class="panel-note">Hover a value for details</span>
+        </div>
+        <dl class="features" id="features"></dl>
+      </div>
+    </section>
+
+    <section id="history" class="panel" style="margin-top: 16px" hidden>
+      <div class="panel-head">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>
+        </svg>
+        <h3>Recent checks</h3>
+        <span class="panel-note" style="margin-left: 0">this session</span>
+        <button type="button" class="btn-ghost" id="history-clear">Clear</button>
+      </div>
+      <div id="history-list"></div>
+    </section>
+
+    <footer class="footer">
+      <p>Analysis is purely lexical: the URL string is inspected, but no page is fetched and no DNS lookup is made. Treat results as a signal, not a guarantee — combine with blocklists and content checks for production defences.</p>
+      {% if model_info %}
+        <p>{{ kind_name }} classifier · 32 lexical features · trained {{ model_info.trained_at[:10] }} · decision threshold 0.50</p>
+      {% endif %}
+    </footer>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+
+  <noscript>
+    <div class="container"><div class="alert alert-error">JavaScript is required to analyze URLs.</div></div>
+  </noscript>
 
 <script>
-  const $ = (id) => document.getElementById(id);
-  const urlInput = $("url"), btn = $("check");
-  const RING_CIRC = 2 * Math.PI * 52; // 326.7
+  (function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const form = $('check-form'), input = $('url'), btn = $('check'), btnLabel = $('btn-label');
+    const result = $('result'), errorBox = $('error');
+    const preview = $('url-preview'), kbdHint = $('kbd-hint'), tooltip = $('tooltip');
+    const historyPanel = $('history'), historyList = $('history-list');
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Same rule as src/features._normalize_url: no scheme -> the analyzer assumes http://
+    const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\//;
 
-  document.querySelectorAll(".chip").forEach(chip =>
-    chip.addEventListener("click", () => { urlInput.value = chip.dataset.url; analyze(); }));
-  urlInput.addEventListener("keydown", e => { if (e.key === "Enter") analyze(); });
-  btn.addEventListener("click", analyze);
+    const svg = (inner, size) => '<svg width="' + (size || 22) + '" height="' + (size || 22) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+    const SHIELD = '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>';
+    const ICONS = {
+      shieldCheck: svg(SHIELD + '<path d="m9 12 2 2 4-4"/>'),
+      shieldAlert: svg(SHIELD + '<path d="M12 8v4"/><path d="M12 16h.01"/>'),
+      triangle: svg('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>', 14),
+      check: svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', 14),
+      xCircle: svg('<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>', 16),
+      info: '<svg class="info" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
+    };
+    const FILL = { ok: '#17b26a', warn: '#f79009', danger: '#f04438' };
 
-  function lerpColor(p) {
-    // blue (safe) -> red (danger)
-    const a = [30,155,255], b = [255,45,85];
-    const c = a.map((v,i) => Math.round(v + (b[i]-v)*p));
-    return `rgb(${c[0]},${c[1]},${c[2]})`;
-  }
-  const fmt = v => v === 1 ? "Yes" : v === 0 ? "No" : (v ?? "—");
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const tier = (p) => (p >= 0.5 ? 'danger' : p >= 0.3 ? 'warn' : 'ok');
+    const pct = (p) => Math.round(p * 100) + '%';
 
-  async function analyze() {
-    const url = urlInput.value.trim();
-    $("error").textContent = "";
-    if (!url) { $("error").textContent = "Please enter a URL."; return; }
-
-    $("result").style.display = "none";
-    $("scanner").style.display = "block";
-    btn.disabled = true; btn.textContent = "Scanning…";
-
-    const started = Date.now();
-    try {
-      const res = await fetch("/api/check", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
-      });
-      const data = await res.json();
-      // keep the scan animation visible at least ~600ms for feel
-      const wait = Math.max(0, 650 - (Date.now() - started));
-      await new Promise(r => setTimeout(r, wait));
-      $("scanner").style.display = "none";
-      if (!res.ok) { $("error").textContent = data.error || "Something went wrong."; return; }
-      render(data);
-    } catch (err) {
-      $("scanner").style.display = "none";
-      $("error").textContent = "Network error: " + err.message;
-    } finally {
-      btn.disabled = false; btn.textContent = "⚡ Analyze";
-    }
-  }
-
-  function render(d) {
-    const phishing = d.is_phishing, p = d.probability;
-    const v = $("verdict");
-    v.className = "verdict " + (phishing ? "danger" : "safe");
-    $("vicon").textContent = phishing ? "🚨" : "✅";
-    $("vtitle").textContent = phishing ? "Likely Phishing" : "Looks Safe";
-    $("vurl").textContent = d.url;
-
-    // animated counter + ring
-    const target = Math.round(p * 100);
-    const col = lerpColor(p);
-    const ring = $("ringFg");
-    ring.style.stroke = col;
-    ring.style.strokeDashoffset = RING_CIRC * (1 - p);
-    $("vpct").style.color = col;
-    animateCount($("vpct"), target);
-
-    // highlights
-    const h = d.highlights || {};
-    const cells = [
-      ["URL length", h.url_length, h.url_length >= 75],
-      ["Subdomains", h.num_subdomains, h.num_subdomains >= 3],
-      ["Special chars", h.num_special_chars, h.num_special_chars >= 12],
-      ["HTTPS", fmt(h.uses_https), h.uses_https === 0],
-      ["Raw IP host", fmt(h.has_ip_address), h.has_ip_address === 1],
-      ["Host entropy", h.hostname_entropy, h.hostname_entropy >= 3.5],
+    // key, label, value formatter, (flag text, flag class), tooltip
+    const FEATURES = [
+      ['url_length', 'URL length', v => v == null ? '—' : v, v => v == null ? ['', ''] : v >= 75 ? ['Long', 'risk'] : ['Normal', ''],
+        'Phishing URLs are often long to push the real destination far to the right. Flagged at 75 characters or more — the same threshold as the model\'s risk rule.'],
+      ['num_subdomains', 'Subdomains', v => v == null ? '—' : v, v => v == null ? ['', ''] : v >= 3 ? ['Unusual', 'risk'] : ['Normal', ''],
+        'Labels in front of the registrable domain. Three or more is unusual and typical of phishing, e.g. login.paypal.verify-account.tk.'],
+      ['num_special_chars', 'Special characters', v => v == null ? '—' : v, v => v == null ? ['', ''] : v >= 12 ? ['High', 'risk'] : ['Normal', ''],
+        'Symbols such as - _ % @ = anywhere in the URL. Twelve or more usually indicates obfuscation.'],
+      ['uses_https', 'HTTPS', v => v == null ? '—' : v === 1 ? 'Yes' : 'No', v => v == null ? ['', ''] : v === 1 ? ['Enabled', 'good'] : ['Not used', 'risk'],
+        'Whether the URL starts with https://. Its absence is not proof of phishing, but legitimate sign-in pages almost always use it.'],
+      ['has_ip_address', 'IP address host', v => v == null ? '—' : v === 1 ? 'Yes' : 'No', v => v == null ? ['', ''] : v === 1 ? ['Raw IP', 'risk'] : ['Domain name', 'good'],
+        'The host is a raw IP address instead of a domain name — common in phishing because it needs no domain registration.'],
+      ['hostname_entropy', 'Host entropy', v => v == null ? '—' : Number(v).toFixed(2), v => v == null ? ['', ''] : v >= 3.5 ? ['Random-looking', 'risk'] : ['Normal', ''],
+        'Shannon entropy of the hostname string. High values (3.5 and above) indicate machine-generated names such as xk3j9q2l.tk.']
     ];
-    $("highlights").innerHTML = cells.map(([k,val,bad]) =>
-      `<div class="hl"><div class="v ${bad ? "danger":"good"}">${val ?? "—"}</div><div class="k">${k}</div></div>`).join("");
 
-    // signals
-    const list = $("signals");
-    if (phishing) {
-      $("reasonsTitle").textContent = "Risk signals detected";
-      const items = (d.reasons && d.reasons.length) ? d.reasons : ["Overall pattern resembles phishing."];
-      list.innerHTML = items.map(r => `<li class="risk"><span class="dot">▲</span><span>${r}</span></li>`).join("");
-    } else {
-      $("reasonsTitle").textContent = "Reassuring signals";
-      const items = (d.safe_signals && d.safe_signals.length) ? d.safe_signals : ["No notable risk signals found."];
-      list.innerHTML = items.map(r => `<li class="good"><span class="dot">●</span><span>${r}</span></li>`).join("");
+    const history = [];
+    const exampleButtons = Array.prototype.slice.call(document.querySelectorAll('.example'));
+
+    /* ---------------- wiring ---------------- */
+    form.addEventListener('submit', (e) => { e.preventDefault(); analyze(); });
+    exampleButtons.forEach((b) => b.addEventListener('click', () => { input.value = b.dataset.url; updatePreview(); analyze(); }));
+    $('copy').addEventListener('click', () => copyText(input.value.trim()));
+    $('history-clear').addEventListener('click', () => { history.length = 0; renderHistory(); });
+    historyList.addEventListener('click', (e) => {
+      const row = e.target.closest('.history-row');
+      if (!row) return;
+      input.value = row.dataset.url; updatePreview(); analyze();
+    });
+
+    input.addEventListener('input', updatePreview);
+    input.addEventListener('focus', () => kbdHint.classList.add('hide'));
+    input.addEventListener('blur', () => { if (!input.value) kbdHint.classList.remove('hide'); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (input.value) { input.value = ''; updatePreview(); } else { input.blur(); }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      e.preventDefault(); input.focus(); input.select();
+    });
+
+    /* ---------------- live URL breakdown ---------------- */
+    function parseInput(raw) {
+      const s = raw.trim();
+      if (!s) return null;
+      const inferred = !SCHEME_RE.test(s);
+      let u;
+      try { u = new URL(inferred ? 'http://' + s : s); } catch (_) { return { invalid: true }; }
+      if (!u.hostname) return { invalid: true };
+      return {
+        inferred,
+        scheme: u.protocol.replace(':', ''),
+        hasUserInfo: !!(u.username || u.password),
+        host: u.hostname,
+        port: u.port,
+        rest: u.pathname + u.search + u.hash,
+        hostIsIp: /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname),
+        punycode: u.hostname.indexOf('xn--') !== -1
+      };
     }
 
-    const r = $("result");
-    r.style.display = "block";
-    r.classList.remove("show"); void r.offsetWidth; r.classList.add("show");
-
-    // stagger reveal
-    stagger(document.querySelectorAll(".hl"), 60);
-    stagger(document.querySelectorAll("#signals li"), 80);
-  }
-
-  function animateCount(el, target) {
-    const dur = 700, t0 = performance.now();
-    function step(t) {
-      const k = Math.min(1, (t - t0) / dur);
-      el.textContent = Math.round(target * (1 - Math.pow(1-k, 3))) + "%";
-      if (k < 1) requestAnimationFrame(step);
+    function updatePreview() {
+      const parsed = parseInput(input.value);
+      if (!parsed) { preview.hidden = true; if (document.activeElement !== input) kbdHint.classList.remove('hide'); return; }
+      kbdHint.classList.add('hide');
+      if (parsed.invalid) {
+        preview.innerHTML = '<span class="up-invalid">Not a parseable URL yet — keep typing, or add a scheme such as https://</span>';
+        preview.hidden = false;
+        return;
+      }
+      const flags = [];
+      if (parsed.hasUserInfo) flags.push(['danger', 'Credentials in URL — real host is ' + parsed.host]);
+      if (parsed.hostIsIp) flags.push(['warn', 'IP address host']);
+      if (parsed.punycode) flags.push(['warn', 'Punycode host']);
+      if (parsed.port) flags.push(['', 'Port ' + parsed.port]);
+      const schemeCls = 'up-scheme' + (parsed.scheme === 'https' ? ' https' : '') + (parsed.inferred ? ' inferred' : '');
+      const schemeTitle = parsed.inferred ? ' title="No scheme given — assumed http://, exactly as the analyzer does"' : '';
+      preview.innerHTML =
+        '<span class="up-segments">' +
+          '<span class="' + schemeCls + '"' + schemeTitle + '>' + esc(parsed.scheme + '://') + '</span>' +
+          '<span class="up-host' + (parsed.hostIsIp ? ' ip' : '') + '">' + esc(parsed.host) + '</span>' +
+          '<span class="up-rest">' + esc(parsed.rest) + '</span>' +
+        '</span>' +
+        (flags.length ? '<span class="up-flags">' + flags.map((f) => '<span class="badge ' + f[0] + '">' + esc(f[1]) + '</span>').join('') + '</span>' : '');
+      preview.hidden = false;
     }
-    requestAnimationFrame(step);
-  }
-  function stagger(nodes, gap) {
-    nodes.forEach((n, i) => setTimeout(() => n.classList.add("in"), 120 + i * gap));
-  }
 
-  // subtle parallax on the glows for interactivity
-  document.addEventListener("mousemove", (e) => {
-    const x = (e.clientX / window.innerWidth - .5);
-    const y = (e.clientY / window.innerHeight - .5);
-    document.querySelector(".glow.blue").style.transform = `translate(${x*40}px, ${y*40}px)`;
-    document.querySelector(".glow.red").style.transform  = `translate(${-x*40}px, ${-y*40}px)`;
-  });
+    /* ---------------- analysis ---------------- */
+    function setError(msg) {
+      if (!msg) { errorBox.hidden = true; errorBox.innerHTML = ''; return; }
+      errorBox.innerHTML = ICONS.xCircle + '<div>' + esc(msg) + '</div>';
+      errorBox.hidden = false;
+    }
+    function setLoading(on) {
+      btn.disabled = on;
+      btn.classList.toggle('loading', on);
+      btnLabel.textContent = on ? 'Analyzing…' : 'Analyze';
+      form.setAttribute('aria-busy', on ? 'true' : 'false');
+      exampleButtons.forEach((b) => { b.disabled = on; });
+    }
+
+    async function analyze() {
+      const url = input.value.trim();
+      setError('');
+      if (!url) { setError('Enter a URL to analyze.'); input.focus(); return; }
+      setLoading(true);
+      if (!result.hidden) result.classList.add('is-loading');   // dim the previous result instead of blanking it
+      try {
+        const res = await fetch('/api/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { /* non-JSON body */ }
+        if (!res.ok || !data || data.error) {
+          setError((data && data.error) || ('Request failed (HTTP ' + res.status + ').'));
+          return;
+        }
+        render(data, url);
+      } catch (_) {
+        setError('Could not reach the server. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+        result.classList.remove('is-loading');
+      }
+    }
+
+    function render(d, requestedUrl) {
+      const p = Math.max(0, Math.min(1, Number(d.probability) || 0));
+      const danger = !!d.is_phishing;
+      const t = tier(p);
+
+      const verdict = $('verdict');
+      verdict.className = 'verdict ' + (danger ? 'verdict--danger' : 'verdict--safe');
+      $('verdict-icon').innerHTML = danger ? ICONS.shieldAlert : ICONS.shieldCheck;
+      $('verdict-title').textContent = danger ? 'Likely phishing' : 'No phishing indicators';
+      $('verdict-sub').textContent = danger
+        ? 'The model estimates a ' + pct(p) + ' probability that this URL is phishing (decision threshold 50%). Avoid entering credentials or personal data on this site.'
+        : 'The model estimates a ' + pct(p) + ' probability of phishing (decision threshold 50%). No strong indicators were found — still confirm the domain before signing in.';
+      $('verdict-url').textContent = d.url || requestedUrl;
+      animateScore(p);
+
+      const fill = $('meter-fill');
+      fill.style.width = '0%';
+      fill.style.backgroundColor = FILL[t];
+      requestAnimationFrame(() => { fill.style.width = (p * 100).toFixed(1) + '%'; });
+
+      fillList($('risks'), $('risk-count'), d.reasons || [], ICONS.triangle,
+        danger ? 'No individual rule fired, but the overall pattern resembles phishing.' : 'No risk signals detected.');
+      fillList($('safes'), $('safe-count'), d.safe_signals || [], ICONS.check, 'No positive signals detected.');
+
+      $('features').innerHTML = FEATURES.map(([key, label, fmt, flag, tip]) => {
+        const v = (d.highlights || {})[key];
+        const f = flag(v);
+        return '<div class="feature" tabindex="0" data-tip="' + esc(tip) + '">' +
+          '<dt>' + label + ICONS.info + '</dt>' +
+          '<dd><span class="val">' + esc(fmt(v)) + '</span>' +
+          (f[0] ? '<span class="flag ' + f[1] + '">' + f[0] + '</span>' : '') + '</dd></div>';
+      }).join('');
+
+      result.hidden = false;
+      result.classList.remove('enter');
+      void result.offsetWidth;            // restart the entrance animation
+      result.classList.add('enter');
+      pushHistory(d);
+      if (!reducedMotion) result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function fillList(ul, countEl, items, icon, emptyMsg) {
+      countEl.textContent = items.length;
+      ul.innerHTML = items.length
+        ? items.map((s, i) => '<li style="--i:' + i + '">' + icon + '<span>' + esc(s) + '</span></li>').join('')
+        : '<li class="empty">' + esc(emptyMsg) + '</li>';
+    }
+
+    function animateScore(p) {
+      const el = $('score-value'), target = Math.round(p * 100);
+      if (reducedMotion) { el.textContent = target + '%'; return; }
+      const t0 = performance.now(), dur = 450;
+      (function step(now) {
+        const k = Math.min(1, (now - t0) / dur);
+        el.textContent = Math.round(target * (1 - Math.pow(1 - k, 3))) + '%';
+        if (k < 1) requestAnimationFrame(step);
+      })(t0);
+    }
+
+    /* ---------------- recent checks (in-memory only) ---------------- */
+    function pushHistory(d) {
+      const entry = { url: d.url, danger: !!d.is_phishing, p: Math.round((Number(d.probability) || 0) * 100) };
+      const i = history.findIndex((h) => h.url === entry.url);
+      if (i >= 0) history.splice(i, 1);
+      history.unshift(entry);
+      if (history.length > 6) history.pop();
+      renderHistory();
+    }
+    function renderHistory() {
+      historyPanel.hidden = history.length === 0;
+      historyList.innerHTML = history.map((h) =>
+        '<button type="button" class="history-row" data-url="' + esc(h.url) + '" title="Analyze this URL again">' +
+          '<span class="dot ' + (h.danger ? 'danger' : 'ok') + '" aria-hidden="true"></span>' +
+          '<code>' + esc(h.url) + '</code>' +
+          '<span class="hl">' + (h.danger ? 'Likely phishing' : 'No indicators') + '</span>' +
+          '<span class="hp">' + h.p + '%</span>' +
+        '</button>').join('');
+    }
+
+    /* ---------------- tooltips ---------------- */
+    let tipTarget = null;
+    function showTip(el) {
+      tipTarget = el;
+      tooltip.textContent = el.dataset.tip;
+      tooltip.hidden = false;
+      tooltip.classList.add('show');
+      const r = el.getBoundingClientRect(), tw = tooltip.offsetWidth, th = tooltip.offsetHeight, margin = 8;
+      let left = r.left + r.width / 2 - tw / 2;
+      left = Math.max(margin, Math.min(left, window.innerWidth - tw - margin));
+      let top = r.top - th - 8;
+      const below = top < margin;
+      if (below) top = r.bottom + 8;
+      tooltip.style.left = left + 'px';
+      tooltip.style.top = top + 'px';
+      tooltip.classList.toggle('below', below);
+      const arrowX = Math.max(12, Math.min(r.left + r.width / 2 - left, tw - 12));
+      tooltip.style.setProperty('--arrow-x', arrowX + 'px');
+    }
+    function hideTip() { tipTarget = null; tooltip.classList.remove('show'); }
+    document.addEventListener('mouseover', (e) => {
+      const el = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (el) showTip(el); else if (tipTarget) hideTip();
+    });
+    document.addEventListener('focusin', (e) => { const el = e.target.closest ? e.target.closest('[data-tip]') : null; if (el) showTip(el); });
+    document.addEventListener('focusout', hideTip);
+    window.addEventListener('scroll', hideTip, { passive: true });
+    tooltip.hidden = true;
+
+    /* ---------------- copy ---------------- */
+    function copyText(text) {
+      const b = $('copy');
+      const done = () => {
+        b.classList.add('copied');
+        b.setAttribute('aria-label', 'Copied');
+        setTimeout(() => { b.classList.remove('copied'); b.setAttribute('aria-label', 'Copy URL'); }, 1400);
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+    function fallbackCopy(text, done) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (_) { /* ignore */ }
+      document.body.removeChild(ta);
+    }
+  })();
 </script>
 </body>
 </html>
